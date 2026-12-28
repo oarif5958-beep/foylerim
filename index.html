@@ -36,6 +36,16 @@ button, input { font: inherit; }
 .giris button { border: 0; background: #000; color: #fff; border-radius: 12px; min-height: 54px; font-size: 20px; font-weight: 700; }
 .hata { color: #c0002b; font-size: 16px; margin: 0; }
 .bos { color: #5f5f5f; }
+/* 2026-12-28: örnek video (şifreli, telefonda saklanır) ve linki */
+.ornek { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }
+.ornek button, .ornek a { display: inline-flex; align-items: center; border: 1px solid #cfcfcf; background: #fff; color: #000; border-radius: 10px; min-height: 40px; padding: 0 12px; font-size: 15px; font-weight: 600; text-decoration: none; }
+.ornek small { font-size: 13px; color: #5f5f5f; }
+.oynatici { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; display: flex; flex-direction: column; }
+.oynatici .ust { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; }
+.oynatici .ust span { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oynatici button { border: 1px solid #555; background: #000; color: #fff; border-radius: 10px; min-height: 44px; padding: 0 16px; font-size: 16px; font-weight: 600; }
+.oynatici video { flex: 1; min-height: 0; width: 100%; background: #000; }
+.oynatici p { margin: auto; padding: 20px; text-align: center; font-size: 17px; }
 </style>
 </head>
 <body>
@@ -53,7 +63,8 @@ const silinenler = () => { try { return JSON.parse(oku("foy:silinen") || "{}"); 
 const silindi = (x) => (silinenler()[x.id] || 0) >= (x.gonderim || 0);
 function silKaydet(x, sil) { const s = silinenler(); if (sil) s[x.id] = x.gonderim || 0; else delete s[x.id]; yaz("foy:silinen", JSON.stringify(s)); }
 const GRUPLAR = [["evde", "Evde çekilecekler"], ["salon", "Salonda çekilecekler"], ["", "Yeri seçilmedi"]];
-let ham = null;
+let ham = null, anahtarHam = null;
+const VIDEO = "foy-video";
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
@@ -77,6 +88,7 @@ function girisEkrani(hata) {
       const a = await anahtarTuret(s.value, ham);
       const d = await coz(ham, a);
       yaz("foy:anahtar", b64y(a)); yaz("foy:tuz", ham.tuz);
+      anahtarHam = a;
       liste(d);
     } catch (err) { girisEkrani("Şifre yanlış."); }
   };
@@ -101,7 +113,7 @@ function liste(d, not) {
       el("button", { className: "sil", textContent: "Sil", "aria-label": x.baslik + " föyünü sil", onclick: () => {
         if (!confirm(`“${x.baslik}” çekildi mi? Bu telefondaki listeden kalksın mı?`)) return;
         silKaydet(x, true); ciz();
-      } }))));
+      } })), ornekSatiri(x)));
   });
   if (gizli.length) {
     const kutu = el("details", { className: "silinenler" }, el("summary", { textContent: `Silinenler (${gizli.length})` }));
@@ -109,7 +121,82 @@ function liste(d, not) {
       el("button", { textContent: "Geri getir", onclick: () => { silKaydet(x, false); ciz(); } }))));
     kids.push(kutu);
   }
-  $k.replaceChildren(...kids);
+  $k.replaceChildren(...kids.filter(Boolean));
+  videolariSakla(f, tum);
+}
+// ------------------------------------------------------------ örnek video (2026-12-28)
+// Video depoda şifreli durur (iv 12 bayt + şifreli veri). İlk açılışta telefona saklanır, salonda internetsiz oynar.
+const saklananlar = new Set();
+async function videoKutusu() { try { return await caches.open(VIDEO); } catch (e) { return null; } }
+async function videoHam(o, indir) {
+  const c = await videoKutusu();
+  let r = c ? await c.match(o.video) : null;
+  if (!r && indir) {
+    r = await fetch(o.video, { cache: "no-store" });
+    if (!r.ok) throw new Error("yok");
+    if (c) await c.put(o.video, r.clone()).catch(() => {});
+  }
+  if (r) saklananlar.add(o.video);
+  return r ? r.arrayBuffer() : null;
+}
+function saklandiYaz() {
+  document.querySelectorAll(".ornek[data-video]").forEach((s) => {
+    const n = s.querySelector("small");
+    if (n) n.textContent = saklananlar.has(s.dataset.video) ? "İnternetsiz izlenir" : "Telefona indiriliyor…";
+  });
+}
+let saklaSurdu = false;
+async function videolariSakla(gorunen, tum) {
+  saklandiYaz();
+  if (saklaSurdu) return;
+  saklaSurdu = true;
+  try {
+    const c = await videoKutusu();
+    if (c) {      // listeden çıkan föylerin videoları telefonda yer kaplamasın
+      const gerekli = new Set(tum.map((x) => x.ornek && x.ornek.video).filter(Boolean).map((v) => new URL(v, location.href).href));
+      for (const k of await c.keys()) if (!gerekli.has(k.url)) await c.delete(k);
+    }
+    for (const x of gorunen) {
+      if (!x.ornek || !x.ornek.video || saklananlar.has(x.ornek.video)) continue;
+      try { await videoHam(x.ornek, true); } catch (e) { /* internet yoksa izlerken tekrar denenir */ }
+      saklandiYaz();
+    }
+  } finally { saklaSurdu = false; saklandiYaz(); }
+}
+function ornekSatiri(x) {
+  const o = x.ornek;
+  if (!o || (!o.video && !o.link)) return null;
+  const s = el("div", { className: "ornek" });
+  if (o.video) {
+    s.dataset.video = o.video;
+    s.append(el("button", { textContent: "▶ Örnek videoyu izle", onclick: () => videoAc(x) }), el("small", { textContent: "" }));
+  }
+  if (o.link) s.append(el("a", { href: o.link, target: "_blank", rel: "noopener noreferrer", textContent: o.video ? "Linki aç" : "Örnek videonun linki" }));
+  return s;
+}
+async function videoAc(x) {
+  const o = x.ornek;
+  let adres = "";
+  const kapat = () => { v.pause(); if (adres) URL.revokeObjectURL(adres); kutu.remove(); };
+  const v = el("video", { controls: true, playsInline: true, autoplay: true, preload: "auto" });
+  const durum = el("p", { textContent: "Video açılıyor…" });
+  const kutu = el("div", { className: "oynatici", role: "dialog", "aria-label": "Örnek video" },
+    el("div", { className: "ust" }, el("span", { textContent: x.baslik }), el("button", { textContent: "Kapat", onclick: kapat })), durum);
+  document.body.append(kutu);
+  try {
+    const b = new Uint8Array(await videoHam(o, true));
+    const k = await crypto.subtle.importKey("raw", anahtarHam, "AES-GCM", false, ["decrypt"]);
+    const acik = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, k, b.slice(12));
+    if (!kutu.isConnected) return;
+    adres = URL.createObjectURL(new Blob([acik], { type: o.tur || "video/mp4" }));
+    v.src = adres;
+    durum.replaceWith(v);
+    v.play().catch(() => {});
+    saklandiYaz();
+  } catch (e) {
+    durum.textContent = navigator.onLine === false ? "Video bu telefona henüz inmemiş. İnternete bağlanınca bir kez aç."
+      : "Video açılamadı. Yenile'ye basıp tekrar dene.";
+  }
 }
 async function basla() {
   let cevrimdisi = false;
@@ -125,6 +212,7 @@ async function basla() {
   }
   const a = oku("foy:anahtar");
   if (!a || oku("foy:tuz") !== ham.tuz) { girisEkrani(); return; }
+  anahtarHam = b64(a);
   try { liste(await coz(ham, b64(a)), cevrimdisi ? "İnternet yok: son alınan föyler gösteriliyor." : ""); }
   catch (e) { girisEkrani(); }
 }

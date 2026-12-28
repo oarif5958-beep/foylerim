@@ -1,12 +1,12 @@
 /* Telefon sayfası salonda internetsiz de açılsın: kabuk önbellekten, föyler önce ağdan sonra son alınan kopyadan. */
-const KABUK = "foy-3e672b6f83db", VERI = "foy-veri";
+const KABUK = "foy-3c6da56fba99", VERI = "foy-veri", VIDEO = "foy-video";      // videoları sayfa saklar (index.html)
 const DOSYALAR = ["./", "index.html", "okuma.js", "manifest.webmanifest", "ikon-192.png", "ikon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(KABUK).then((c) => c.addAll(DOSYALAR)).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((ad) => Promise.all(ad.filter((x) => x !== KABUK && x !== VERI).map((x) => caches.delete(x))))
+  e.waitUntil(caches.keys().then((ad) => Promise.all(ad.filter((x) => x !== KABUK && x !== VERI && x !== VIDEO).map((x) => caches.delete(x))))
     .then(() => self.clients.claim()));
 });
 async function veri(istek) {
